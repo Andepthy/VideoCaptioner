@@ -36,6 +36,18 @@ def is_zhipu_api(base_url: str) -> bool:
     return urlparse(base_url).hostname == "open.bigmodel.cn"
 
 
+def is_aliyun_bailian_api(base_url: str) -> bool:
+    """Return whether *base_url* points to Alibaba Cloud Model Studio (Bailian).
+
+    Both the legacy DashScope domains and the workspace-specific Model Studio
+    domains are recognized.
+    """
+    hostname = urlparse(base_url).hostname or ""
+    return (
+        hostname.startswith("dashscope") and hostname.endswith(".aliyuncs.com")
+    ) or hostname.endswith(".maas.aliyuncs.com")
+
+
 def get_provider_request_kwargs(base_url: str, model: str = "") -> dict[str, Any]:
     """Return provider-specific parameters for OpenAI-compatible requests.
 
@@ -47,9 +59,16 @@ def get_provider_request_kwargs(base_url: str, model: str = "") -> dict[str, Any
     GLM-5.3 and GLM-5.3-Flash require thinking mode, so those models use their
     lowest supported reasoning effort.  Other GLM models listed by Zhipu as
     supporting disabled thinking have it turned off.
+
+    Qwen models on Alibaba Cloud Model Studio (Bailian) also enable thinking by
+    default.  Bailian uses ``enable_thinking`` for hybrid-thinking models, so it
+    is disabled there as well.
     """
     if is_deepseek_api(base_url):
         return {"extra_body": {"thinking": {"type": "disabled"}}}
+
+    if is_aliyun_bailian_api(base_url):
+        return {"extra_body": {"enable_thinking": False}}
 
     model_name = model.lower()
     if is_zhipu_api(base_url):
