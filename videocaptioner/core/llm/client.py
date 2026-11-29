@@ -26,6 +26,49 @@ _client_lock = threading.Lock()
 logger = setup_logger("llm_client")
 
 
+def is_deepseek_api(base_url: str) -> bool:
+    """Return whether *base_url* points to DeepSeek's official API."""
+    return urlparse(base_url).hostname == "api.deepseek.com"
+
+
+def is_zhipu_api(base_url: str) -> bool:
+    """Return whether *base_url* points to Zhipu AI's official API."""
+    return urlparse(base_url).hostname == "open.bigmodel.cn"
+
+
+def get_provider_request_kwargs(base_url: str, model: str = "") -> dict[str, Any]:
+    """Return provider-specific parameters for OpenAI-compatible requests.
+
+    DeepSeek enables thinking mode by default.  Subtitle translation does not
+    need chain-of-thought output, so explicitly turn it off to avoid consuming
+    reasoning tokens.  ``extra_body`` is required because this is an
+    OpenAI-compatible extension rather than an OpenAI Chat Completions field.
+
+    GLM-5.3 and GLM-5.3-Flash require thinking mode, so those models use their
+    lowest supported reasoning effort.  Other GLM models listed by Zhipu as
+    supporting disabled thinking have it turned off.
+    """
+    if is_deepseek_api(base_url):
+        return {"extra_body": {"thinking": {"type": "disabled"}}}
+
+    model_name = model.lower()
+    if is_zhipu_api(base_url):
+        if model_name.startswith("glm-5.3"):
+            return {
+                "extra_body": {"thinking": {"type": "enabled"}},
+                "reasoning_effort": "low",
+            }
+        if model_name.startswith("glm-5.2"):
+            return {"reasoning_effort": "none"}
+        if (
+            model_name.startswith(("glm-5.1", "glm-4.6", "glm-4.5"))
+            and not model_name.startswith("glm-4.5v")
+        ) or model_name in {"glm-5", "glm-5-turbo", "glm-5v-turbo"}:
+            return {"extra_body": {"thinking": {"type": "disabled"}}}
+
+    return {}
+
+
 def normalize_base_url(base_url: str) -> str:
     """Normalize API base URL by ensuring /v1 suffix when needed."""
     url = base_url.strip()
@@ -94,12 +137,30 @@ def _call_llm_api(
 ) -> Any:
     """实际调用 LLM API（带重试）"""
     client = get_llm_client()
+    base_url = os.getenv("OPENAI_BASE_URL", "")
+    provider_kwargs = get_provider_request_kwargs(base_url, model)
+
+    # Keep any caller-supplied OpenAI-compatible extensions while ensuring the
+    # provider's cost-saving thinking configuration takes precedence.
+    request_kwargs = dict(kwargs)
+    if provider_kwargs:
+        if "extra_body" in provider_kwargs:
+            extra_body = dict(request_kwargs.pop("extra_body", {}))
+            extra_body.update(provider_kwargs["extra_body"])
+            request_kwargs["extra_body"] = extra_body
+        request_kwargs.update(
+            {
+                key: value
+                for key, value in provider_kwargs.items()
+                if key != "extra_body"
+            }
+        )
 
     response = client.chat.completions.create(
         model=model,
         messages=messages,  # pyright: ignore[reportArgumentType]
         temperature=temperature,
-        **kwargs,
+        **request_kwargs,
     )
 
     # 记录响应内容

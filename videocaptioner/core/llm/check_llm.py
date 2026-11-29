@@ -4,7 +4,7 @@ from typing import Literal, Optional
 
 import openai
 
-from videocaptioner.core.llm.client import normalize_base_url
+from videocaptioner.core.llm.client import get_provider_request_kwargs, normalize_base_url
 
 
 def check_llm_connection(
@@ -35,6 +35,7 @@ def check_llm_connection(
                 {"role": "user", "content": 'Just respond with "Hello"!'},
             ],
             timeout=30,
+            **get_provider_request_kwargs(base_url, model),
         )
         return True, response.choices[0].message.content
     except openai.APIConnectionError:
